@@ -29,7 +29,6 @@ namespace Lingo\Tests\Integration;
 use Lingo\Backend;
 use Lingo\BasicBackend;
 use Lingo\LingoParser;
-use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\ParserOutput;
 use MediaWiki\Title\Title;
 use MediaWikiIntegrationTestCase;
@@ -47,8 +46,7 @@ use MediaWikiIntegrationTestCase;
 class LingoParserTest extends MediaWikiIntegrationTestCase {
 
 	private const DEFAULT_TEST_CONFIG = [
-		'mwParserExpectsGetOutput' => 4,
-		'mwOutputExpectsGetText' => null,
+		'contentHolderExpects' => 'atLeastOnce',
 
 		'mwParserProperties' => [],
 
@@ -85,7 +83,7 @@ class LingoParserTest extends MediaWikiIntegrationTestCase {
 		// Setup
 		$config += self::DEFAULT_TEST_CONFIG;
 
-		$mwParser = $this->getParserMock( $config );
+		[ $output, $title ] = $this->getOutputAndTitle( $config );
 		$backend = $this->getBackendMock();
 
 		$parser = new LingoParser();
@@ -97,7 +95,7 @@ class LingoParserTest extends MediaWikiIntegrationTestCase {
 		] );
 
 		// Run
-		$parser->parse( $mwParser );
+		$parser->parse( $output, $title );
 	}
 
 	/**
@@ -106,26 +104,26 @@ class LingoParserTest extends MediaWikiIntegrationTestCase {
 	public static function parseProvider() {
 		return [
 
-			// Lingo parser does not start parsing (i.e. accesses parser output) when __NOGLOSSARY__ is set
+			// Lingo parser does not start parsing when __NOGLOSSARY__ is set
 			[ [
-				'mwParserExpectsGetOutput' => 3,
+				'contentHolderExpects' => 0,
 				'mwParserProperties' => [ 'mDoubleUnderscores' => [ 'noglossary' => true ] ],
 			] ],
 
-			// Lingo parser does not start parsing (i.e. accesses parser output) when parsed Page is in explicitly forbidden namespace
+			// Lingo parser does not start parsing when the page is in an explicitly forbidden namespace
 			[ [
-				'mwParserExpectsGetOutput' => 4,
+				'contentHolderExpects' => 0,
 				'namespace' => 100,
 				'wgexLingoUseNamespaces' => [ 100 => false ],
 			] ],
 
-			// Lingo parser starts parsing (i.e. accesses parser output) when parsed Page is in explicitly allowed namespace
+			// Lingo parser starts parsing when the page is in an explicitly allowed namespace
 			[ [
 				'namespace' => 100,
 				'wgexLingoUseNamespaces' => [ 100 => true ],
 			] ],
 
-			// Lingo parser starts parsing (i.e. accesses parser output) when parsed Page is not in explicitly forbidden namespace
+			// Lingo parser starts parsing when the page is not in an explicitly forbidden namespace
 			[ [
 				'namespace' => 100,
 				'wgexLingoUseNamespaces' => [ 101 => false ],
@@ -133,7 +131,7 @@ class LingoParserTest extends MediaWikiIntegrationTestCase {
 
 			// Not a real test. Just make sure that it does not break right away.
 			[ [
-				'mwOutputExpectsGetText' => 1,
+				'contentHolderExpects' => 1,
 				'text' => 'foo',
 			] ],
 
@@ -142,45 +140,36 @@ class LingoParserTest extends MediaWikiIntegrationTestCase {
 
 	/**
 	 * @param array $config
-	 * @return Parser
+	 * @return array{0:ParserOutput,1:Title}
 	 */
-	private function getParserMock( array $config ) {
-		if ( array_key_exists( 'mwParser', $config ) ) {
-			return $config[ 'mwParser' ];
-		}
-
+	private function getOutputAndTitle( array $config ) {
 		$mwTitle = $this->getTitleMock( $config );
 
 		$mwParserOutput = $this->createMock( ParserOutput::class );
 
-		$mwParser = $this->createMock( Parser::class );
-
 		$mwParserOutput->method( 'hasText' )
 			->willReturn( true );
 
-		$mwParserOutput->expects( isset( $config[ 'mwOutputExpectsGetText' ] ) ? $this->exactly( $config[ 'mwOutputExpectsGetText' ] ) : $this->any() )
+		$contentHolderExpects = $config[ 'contentHolderExpects' ];
+		if ( $contentHolderExpects === 'atLeastOnce' ) {
+			$expectation = $this->atLeastOnce();
+		} else {
+			$expectation = $this->exactly( $contentHolderExpects );
+		}
+		$mwParserOutput->expects( $expectation )
 			->method( 'getContentHolderText' )
 			->willReturn( $config[ 'text' ] );
 
-		$mwParser->method( 'getTitle' )
-			->willReturn( $mwTitle );
-
-		$mwParser->expects( $this->exactly( $config['mwParserExpectsGetOutput'] ) )
-			->method( 'getOutput' )
-			->willReturn( $mwParserOutput );
-
+		$properties = [];
 		foreach ( $config[ 'mwParserProperties' ] as $propValue ) {
 			if ( $propValue['noglossary'] ) {
-				$mwParserOutput->expects( $this->once() )->method( 'getPageProperties' )
-					->willReturn( [ 'noglossary' => '' ] );
-			} else {
-				$mwParserOutput->method( 'getPageProperties' )
-					->willReturn( [] );
+				$properties = [ 'noglossary' => '' ];
 			}
-
 		}
+		$mwParserOutput->method( 'getPageProperties' )
+			->willReturn( $properties );
 
-		return $mwParser;
+		return [ $mwParserOutput, $mwTitle ];
 	}
 
 	/**

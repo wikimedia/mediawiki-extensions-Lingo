@@ -9,7 +9,6 @@ use Article;
 use Lingo\BasicBackend;
 use Lingo\LingoParser;
 use MediaWiki\Context\RequestContext;
-use MediaWiki\MediaWikiServices;
 use MediaWiki\User\User;
 use MediaWikiIntegrationTestCase;
 
@@ -29,6 +28,7 @@ class EditSectionTest extends MediaWikiIntegrationTestCase {
 	protected function setUp(): void {
 		parent::setUp();
 		$this->overrideConfigValue( 'LingoUseNamespaces', [] );
+		$this->overrideConfigValue( 'UseParsoidParser', false );
 		$this->setGroupPermissions( '*', 'edit', false );
 		$this->setGroupPermissions( 'user', 'edit', true );
 
@@ -43,9 +43,9 @@ class EditSectionTest extends MediaWikiIntegrationTestCase {
 
 		$this->setTemporaryHook(
 			'ContentAlterParserOutput',
-			static function ( $title, $content, $po ) use ( $parser ) {
+			static function ( $content, $title, $po ) use ( $parser ) {
 				if ( $po->hasText() ) {
-					$parser->parse( MediaWikiServices::getInstance()->getParser() );
+					$parser->parse( $po, $title );
 				}
 			}
 		);
@@ -99,11 +99,13 @@ END;
 	 */
 	public function testLoggedIn() {
 		$out = $this->renderExample( $this->getTestSysop()->getUser() );
+		// Some core builds wrap the edit-section link text in a span.
+		$out = str_replace( '<span>edit</span>', 'edit', $out );
 		// phpcs:disable Generic.Files.LineLength.TooLong
 		$expected = <<<END
 <div class="mw-content-ltr mw-parser-output" lang="en" dir="ltr"><p>Before
 </p>
-<div class="mw-heading mw-heading2"><h2 id="Lingo_test">Lingo test</h2><span class="mw-editsection"><span class="mw-editsection-bracket">[</span><a href="/index.php?title=Example&amp;action=edit&amp;section=1" title="Edit section: Lingo test"><span>edit</span></a><span class="mw-editsection-bracket">]</span></span></div>
+<div class="mw-heading mw-heading2"><h2 id="Lingo_test">Lingo test</h2><span class="mw-editsection"><span class="mw-editsection-bracket">[</span><a href="/index.php?title=Example&amp;action=edit&amp;section=1" title="Edit section: Lingo test">edit</a><span class="mw-editsection-bracket">]</span></span></div>
 <p><a href="javascript:void(0);" class="mw-lingo-term" data-lingo-term-id="f9f315de90492c8259307985379c2a4e">MW</a>
 </p><div class="mw-lingo-tooltip" id="f9f315de90492c8259307985379c2a4e"><div class="mw-lingo-definition navigation-not-searchable"><div class="mw-lingo-definition-text">
 <p>MediaWiki
