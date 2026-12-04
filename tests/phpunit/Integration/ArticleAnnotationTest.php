@@ -28,6 +28,9 @@ namespace Lingo\Tests\Integration;
 use Lingo\Backend;
 use Lingo\LingoParser;
 use Lingo\Tests\Util\XmlFileProvider;
+use MediaWiki\Parser\Parser;
+use MediaWiki\Parser\ParserOutput;
+use MediaWiki\Parser\ParserOutputFlags;
 use MediaWiki\Title\Title;
 use MediaWikiIntegrationTestCase;
 use ParserOptions;
@@ -61,11 +64,84 @@ class ArticleAnnotationTest extends MediaWikiIntegrationTestCase {
 	}
 
 	/**
+	 * Terms are marked on the ParserOutput from the hook, even when that output
+	 * did not come from the shared parser.
+	 *
+	 * @covers \Lingo\LingoParser::parse
+	 */
+	public function testAnnotatesParserOutputWithoutSharedParser() {
+		$output = new ParserOutput();
+		$output->setContentHolderText( '<p>Foo</p>' );
+		$title = Title::newFromText( 'Example' );
+
+		$backend = $this->getMockForAbstractClass( Backend::class );
+		$backend->method( 'next' )->willReturnOnConsecutiveCalls(
+			[ 'Foo', 'A foo', null, null, null ],
+			null
+		);
+
+		$lingoParser = new LingoParser();
+		$lingoParser->setBackend( $backend );
+		$lingoParser->parse( $output, $title );
+
+		$this->assertStringContainsString( 'mw-lingo-term', $output->getContentHolderText() );
+	}
+
+	/**
+	 * A definition parsed on a fresh parser still lands its modules, styles,
+	 * cache expiry, and used options on the page output. The fragment follows
+	 * the legacy parser even when the wiki default is Parsoid.
+	 *
+	 * @covers \Lingo\LingoParser::parse
+	 */
+	public function testDefinitionFragmentCopiesMetadataAndStaysLegacy() {
+		$this->overrideConfigValue( 'UseParsoidParser', true );
+		$this->assertTrue(
+			$this->getServiceContainer()->getMainConfig()->get( 'UseParsoidParser' )
+		);
+		$this->setTemporaryHook( 'ParserFirstCallInit', static function ( Parser $parser ) {
+			$parser->setHook(
+				'lingometatest',
+				static function ( $content, array $attributes, Parser $parser, $frame ) {
+					$parser->getOutput()->addModules( [ 'ext.lingo.test' ] );
+					$parser->getOutput()->addModuleStyles( [ 'ext.lingo.test.styles' ] );
+					$parser->getOutput()->updateCacheExpiry( 15 );
+					return $parser->getOptions()->getUseParsoid() ? 'parsoid-on' : 'parsoid-off';
+				}
+			);
+		} );
+
+		$output = new ParserOutput();
+		$output->setContentHolderText( '<p>Foo</p>' );
+		$title = Title::newFromText( 'Example' );
+
+		$backend = $this->getMockForAbstractClass( Backend::class );
+		$backend->method( 'next' )->willReturnOnConsecutiveCalls(
+			[ 'Foo', '<lingometatest/>', null, null, null ],
+			null
+		);
+
+		$lingoParser = new LingoParser();
+		$lingoParser->setBackend( $backend );
+		$lingoParser->parse( $output, $title );
+
+		$text = $output->getContentHolderText();
+		$this->assertStringContainsString( 'parsoid-off', $text );
+		$this->assertStringNotContainsString( 'parsoid-on', $text );
+		$this->assertContains( 'ext.lingo.test', $output->getModules() );
+		$this->assertContains( 'ext.lingo.test.styles', $output->getModuleStyles() );
+		$this->assertContains( 'useParsoid', $output->getUsedOptions() );
+		$this->assertSame( 15, $output->getCacheExpiry() );
+		$this->assertFalse( $output->getOutputFlag( ParserOutputFlags::USE_PARSOID ) );
+	}
+
+	/**
 	 * @dataProvider provideData
 	 */
 	public function testArticleAnnotation( string $file, string $text, array $glossaryEntries, string $expected ) {
-		$parser = $this->getServiceContainer()->getParserFactory()->create();
-		$parser->parse( $text, Title::newFromText( 'Foo' ), ParserOptions::newFromAnon() );
+		$title = Title::newFromText( 'Foo' );
+		$parser = $this->getServiceContainer()->getParser();
+		$parser->parse( $text, $title, ParserOptions::newFromAnon() );
 
 		$backend = $this->getMockForAbstractClass( Backend::class );
 		$backend->method( 'next' )
@@ -74,7 +150,7 @@ class ArticleAnnotationTest extends MediaWikiIntegrationTestCase {
 		$lingoParser = LingoParser::getInstance();
 		$lingoParser->setBackend( $backend );
 
-		$lingoParser->parse( $parser );
+		$lingoParser->parse( $parser->getOutput(), $title );
 
 		$html = $parser->getOutput()->getContentHolderText();
 		// Normalize the outer <div class="mw-parser-output"> as we don't really care about it

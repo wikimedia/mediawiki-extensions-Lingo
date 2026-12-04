@@ -37,6 +37,7 @@ use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Parser\ParserOutput;
 use MediaWiki\Parser\ParserOutputFlags;
+use MediaWiki\Title\Title;
 use Wikimedia\ObjectCache\BagOStuff;
 
 /**
@@ -75,9 +76,15 @@ class LingoParser {
 		$this->regex = '/' . preg_quote( Parser::MARKER_PREFIX, '/' ) . '.*?' . preg_quote( Parser::MARKER_SUFFIX, '/' ) . '|[\p{L}\p{N}]+|[^\p{L}\p{N}]/u';
 	}
 
-	public function parse( Parser $mwParser ) {
-		if ( $this->shouldParse( $mwParser ) ) {
-			$this->realParse( $mwParser );
+	/**
+	 * Mark glossary terms in a rendered page.
+	 *
+	 * @param ParserOutput $output The page output from ContentAlterParserOutput
+	 * @param Title $title Page the output belongs to
+	 */
+	public function parse( ParserOutput $output, Title $title ): void {
+		if ( $this->shouldParse( $output, $title ) ) {
+			$this->realParse( $output, $title );
 		}
 	}
 
@@ -204,12 +211,12 @@ class LingoParser {
 	 *
 	 * This method currently only recognizes terms consisting of max one word
 	 */
-	private function realParse( Parser $parser ): void {
+	private function realParse( ParserOutput $output, Title $title ): void {
 		// Parse text identical to options used in includes/api/ApiParse.php
 		$params = $this->mApiParams;
 		$text = $params === null
-			? $parser->getOutput()->getContentHolderText()
-			: $this->getTextReplacement( $parser->getOutput(), [
+			? $output->getContentHolderText()
+			: $this->getTextReplacement( $output, [
 				'allowTOC' => !$params['disabletoc'],
 				'enableSectionEditLinks' => !$params['disableeditsection'],
 				'wrapperDivClass' => $params['wrapoutputclass'],
@@ -357,7 +364,7 @@ class LingoParser {
 		}
 
 		if ( count( $definitions ) > 0 ) {
-			$this->loadModules( $parser );
+			$this->loadModules( $output );
 
 			// U - Ungreedy, D - dollar matches only end of string, s - dot matches newlines
 			$text = preg_replace( '%(^.*<body>)|(</body>.*$)%UDs', '', $doc->saveHTML() );
@@ -366,19 +373,59 @@ class LingoParser {
 			$text = str_replace( "<$tagPrefix", '<mw:', $text );
 			$text = str_replace( "</$tagPrefix", '</mw:', $text );
 
-			$text .= $parser->recursiveTagParseFully( implode( $definitions ) );
+			$text .= $this->expandDefinitions( implode( $definitions ), $title, $output );
 
-			$parser->getOutput()->setContentHolderText( $text );
+			$output->setContentHolderText( $text );
 		}
 	}
 
 	/**
-	 * @param Parser $parser
+	 * Parse definition wikitext and copy its metadata onto the page output.
+	 *
+	 * Uses the shared parser only when that parser produced this output. Otherwise
+	 * a fresh legacy parser is used. Its useParsoid flag stays off: this fragment
+	 * is not a Parsoid parse, and the flag skips language conversion.
 	 */
-	private function loadModules( $parser ) {
-		global $wgOut, $wgexLingoWCAGStyle;
+	private function expandDefinitions( string $wikitext, Title $title, ParserOutput $output ): string {
+		$parser = $this->getDefinitionParser( $title, $output );
+		$html = $parser->recursiveTagParseFully( $wikitext );
+		if ( $parser->getOutput() !== $output ) {
+			// The fragment HTML is appended to the page. Copy the metadata a
+			// combined slot output copies. Tracking alone leaves modules,
+			// styles, cache expiry, and used options on the fragment parser.
+			$fragment = $parser->getOutput();
+			$output->mergeInternalMetaDataFrom( $fragment );
+			$output->mergeTrackingMetaDataFrom( $fragment );
+			$output->mergeHtmlMetaDataFrom( $fragment );
+		}
+		return $html;
+	}
 
-		$parserOutput = $parser->getOutput();
+	private function getDefinitionParser( Title $title, ParserOutput $output ): Parser {
+		$services = MediaWikiServices::getInstance();
+		try {
+			$shared = $services->getParser();
+			if ( $shared->getOutput() === $output ) {
+				return $shared;
+			}
+		} catch ( \Error ) {
+			// The shared parser has not started.
+		}
+
+		$parser = $services->getParserFactory()->create();
+		$options = ParserOptions::newFromContext( RequestContext::getMain() );
+		// newFromContext copies $wgUseParsoidParser. This call is still the
+		// legacy parser, and that flag skips language conversion.
+		$options->setUseParsoid( false );
+		$parser->setPage( $title );
+		$parser->setOptions( $options );
+		$parser->setOutputType( Parser::OT_HTML );
+		$parser->clearState();
+		return $parser;
+	}
+
+	private function loadModules( ParserOutput $parserOutput ) {
+		global $wgOut, $wgexLingoWCAGStyle;
 
 		$modules = [ 'ext.Lingo' ];
 		$moduleStyles = [ 'ext.Lingo.styles' ];
@@ -433,19 +480,19 @@ class LingoParser {
 		$this->mApiParams = $params;
 	}
 
-	private function shouldParse( Parser $parser ): bool {
+	private function shouldParse( ParserOutput $output, Title $title ): bool {
 		global $wgexLingoUseNamespaces;
 
-		if ( !$parser->getOutput() || !$parser->getOutput()->hasText() ) {
+		if ( !$output->hasText() ) {
 			return false;
 		}
 
-		if ( isset( $parser->getOutput()->getPageProperties()['noglossary'] ) ) { // __NOGLOSSARY__ found in wikitext
+		// __NOGLOSSARY__ found in wikitext
+		if ( isset( $output->getPageProperties()['noglossary'] ) ) {
 			return false;
 		}
 
-		$page = $parser->getPage();
-		$namespace = $page ? $page->getNamespace() : null;
+		$namespace = $title->getNamespace();
 		return $wgexLingoUseNamespaces[$namespace] ?? true;
 	}
 
