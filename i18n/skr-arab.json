@@ -1,0 +1,15 @@
+{
+	"@metadata": {
+		"authors": [
+			"Tauqeerkhansurani"
+		]
+	},
+	"lingo-desc": "وکی صفحے تے بیان کیتے ڳئے لفظاں توں صفحیاں تے ہوور ٹول ٹپ ݙیندا ہے",
+	"lingo-terminologypagename": "اصطلاحات",
+	"lingo-noterminologypage": "اصطلاحات صفحہ \"$1\" موجود کائنی۔",
+	"lingo-notatextpage": "اصطلاحات صفحہ \"$1\" متن صفحہ کائنی۔",
+	"lingo-terminologypagenotlocal": "صفحہ \"$1\" مقامی صفحہ کائنی۔",
+	"lingo-noapprovedrevs": "Lingo وچ ApprovedRevs دی حمایت چالو ہے۔ پر ApprovedRevs کائنی لبھیا۔",
+	"lingo-invalidlinktarget": "اصطلاح \"$1\" کیتے غلط جوڑ منزل: $2",
+	"lingo-element-linktext": "اوں صفحے تے ونڄو جتھاں '$1' دی تعریف ہے"
+}
